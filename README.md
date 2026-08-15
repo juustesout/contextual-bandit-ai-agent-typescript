@@ -201,3 +201,27 @@ This is the correct bridge between the current heuristic runner and a more adapt
 5. Let the agent choose the next path, not only the profile at the start of the run.
 
 This keeps the code simple, readable, and still compatible with the earlier JS and Python examples while moving the system from static profile selection to adaptive graph-based routing.
+
+This repository is part of a series of six repositories on **TypeScript Agents**, accompanying the article:
+
+**[TypeScript Agents: From Zero to Hero in Six Repos](https://www.juust.org/index.php/typescript-agents-from-zero-to-hero-in-six-repos/2026/08/)**
+
+## The Six Repositories
+
+1. **Single Agent**  
+   [typescript-ai-agent-example](https://github.com/juustesout/typescript-ai-agent-example)
+
+2. **Agent Handoff**  
+   [typescript-agent-with-handoff-seo-blogger](https://github.com/juustesout/typescript-agent-with-handoff-seo-blogger)
+
+3. **Agent Orchestrator**  
+   [typescript-agent-orchestrate-workflow](https://github.com/juustesout/typescript-agent-orchestrate-workflow)
+
+4. **LangGraph Orchestrator**  
+   [typescript-agent-example-langgraph](https://github.com/juustesout/typescript-agent-example-langgraph)
+
+5. **LangGraph with Heuristic Routing**  
+   [typescript-learning-ai-agent](https://github.com/juustesout/typescript-learning-ai-agent)
+
+6. **LangGraph with Contextual Bandit**  
+   [contextual-bandit-ai-agent-typescript](https://github.com/juustesout/contextual-bandit-ai-agent-typescript)
