@@ -21,9 +21,10 @@ test('utility function scores an edge with known inputs and weights', () => {
   };
   const weights = { alpha: 0.7, beta: 1, gamma: 1, delta: 1 };
 
-  // utility = 20 - 0.7 * 0.05 - 1 * (2000/1000) - 1 * 0.1 + 1 * 0.9 = 18.765
+  // Normalised: Qₙₒᵣₘ=20/100=0.2, Cₙₒᵣₘ=0.05/0.05=1, Lₙₒᵣₘ=2000/120000=0.0167
+  // utility = 1*0.2 - 0.7*1 - 1*0.0167 - 1*0.1 + 1*0.9 = 0.2833
   const score = utilityScore({ edge, weights });
-  assert.ok(Math.abs(score - 18.765) < 1e-9);
+  assert.ok(Math.abs(score - 0.2833333333333333) < 1e-9);
 });
 
 test('utility function isolates the weight of each objective', () => {
@@ -60,9 +61,10 @@ test('realised edge reward matches the utility formula for a single observation'
     rejected: false,
   };
 
-  // reward = 5 - 0.7 * 0.04 - 1 * 1.5 - 1 * 0 + 1 * 1 = 4.472
+  // Normalised: Qₙₒᵣₘ=5/100=0.05, Cₙₒᵣₘ=0.04/0.05=0.8, Lₙₒᵣₘ=1500/120000=0.0125
+  // reward = 1*0.05 - 0.7*0.8 - 1*0.0125 - 1*0 + 1*1 = 0.4775
   const reward = computeEdgeReward(observation, weights);
-  assert.ok(Math.abs(reward - 4.472) < 1e-9);
+  assert.ok(Math.abs(reward - 0.4775) < 1e-9);
 });
 
 test('failed retried edges produce a low reward', () => {

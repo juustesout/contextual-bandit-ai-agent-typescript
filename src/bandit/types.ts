@@ -92,7 +92,7 @@ export const WORKFLOW_GRAPH: Record<BanditSourceNode, WorkflowNode[]> = {
   start: ["research", "research-lite"],
   research: ["writer", "fallback/retry"],
   "research-lite": ["writer"],
-  writer: ["review", "publish"],
+  writer: ["review"],
   review: ["publish", "fallback/retry"],
   publish: [],
   "fallback/retry": ["writer"],

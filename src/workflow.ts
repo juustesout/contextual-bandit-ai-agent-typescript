@@ -45,6 +45,7 @@ export type ResearchSummary = {
 export type ReviewResult = {
   approved: boolean;
   score: number;
+  quality_score?: number;
   issues: string[];
   requiredChanges: string[];
   summary: string;
@@ -121,7 +122,7 @@ const REVIEW_MAX_ATTEMPTS = MAX_RETRIES + 1;
 
 const SEO_PROMPT = `You are the SEO research agent. Return valid JSON only with this structure: { "keyword": "...", "angle": "...", "audience": "...", "searchIntent": "...", "seoNotes": ["..."], "headings": ["..."] }`;
 const WRITER_PROMPT = `You are the article writer agent. Return valid JSON only with this structure: { "title": "...", "summary": "...", "outline": ["..."], "content": "...", "metaDescription": "...", "slug": "..." }`;
-const REVIEWER_PROMPT = `You are the reviewer agent. Return valid JSON only with this structure: { "approved": true, "score": 90, "issues": ["..."], "requiredChanges": ["..."], "summary": "..." }`;
+const REVIEWER_PROMPT = `You are the reviewer agent. Evaluate the article on depth, source variety, factual substantiation, clarity, and SEO. Return valid JSON only with this structure: { "approved": true, "score": 90, "quality_score": 85, "issues": ["..."], "requiredChanges": ["..."], "summary": "..." } where quality_score (0-100) reflects how well the article is substantiated by its sources — higher for more diverse, well-integrated sources with deeper analysis.`;
 const PUBLISHER_PROMPT = `You are the publication agent. Return valid JSON only with this structure: { "title": "...", "content": "...", "status": "draft", "slug": "...", "excerpt": "...", "meta": { "seo_title": "...", "meta_description": "..." } }`;
 
 function loadEnv(): void {
@@ -846,16 +847,10 @@ async function runWorkflowWithBandit(topic: string, options: WorkflowRunOptions)
 
   const observe = (source: BanditSourceNode, target: WorkflowNode, flags: { success: boolean; retried?: boolean; rejected?: boolean }): void => {
     const summaryNode = target === "research-lite" ? "research" : target;
-    const nodeStats = collector.snapshotNodeStats();
-    const targetSummary = nodeStats[summaryNode];
-    const sourceSummary = source === START_NODE ? undefined : nodeStats[source === "research-lite" ? "research" : source];
     const nodeCalls = collector.callsForNode(summaryNode);
-    // A retry edge never carries quality credit (the fallback node has no
-    // measurable quality of its own); its penalty comes from the retry risk.
-    const qualityGain =
-      source === "fallback/retry" || target === "fallback/retry"
-        ? 0
-        : Math.max(0, (targetSummary?.qualityScore ?? 0) - (source === START_NODE ? 0 : (sourceSummary?.qualityScore ?? 0)));
+    // Quality gain is set to 0 during the run — it will be backpropagated
+    // from the review score after the review step completes.
+    const qualityGain = 0;
     const observation: EdgeObservation = {
       source,
       target,
@@ -964,6 +959,24 @@ async function runWorkflowWithBandit(topic: string, options: WorkflowRunOptions)
       observe("review", "publish", { success: publishResult.success });
       if (!publishResult.success) {
         throw new Error(`Workflow stopped: ${publishResult.message}`);
+      }
+    }
+
+    // Backpropagate review quality_score to all observations in this run
+    const reviewScore = review?.quality_score ?? review?.score ?? 0;
+    if (reviewScore > 0) {
+      for (const obs of observations) {
+        if (obs.source !== "fallback/retry" && obs.target !== "fallback/retry") {
+          obs.qualityGain = reviewScore;
+        }
+      }
+      // Re-apply observations with corrected qualityGain so the in-memory
+      // policy stats and edge_rewards reflect the actual quality signal.
+      runReward = 0;
+      for (const obs of observations) {
+        const reward = policy.applyObservation(obs);
+        edgeRewards[`${obs.source}->${obs.target}`] = reward;
+        runReward += reward;
       }
     }
 
