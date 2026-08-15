@@ -1,12 +1,36 @@
-# TSDatabase
+# TSBandit
 
-This project is the plain TypeScript port of the workflow example with a PostgreSQL persistence layer.
+This project is a compact TypeScript example for a contextual bandit-based routing layer on top of an AI agent workflow.
 
-The goal is to keep the logic close to the earlier TypeScript workflow while adding a small database layer for saving the final run data.
+The goal is not to be a large framework. It is intentionally small, readable, and close to the earlier JS/Python agent examples while introducing a real learning loop: each route decision is scored, recorded, and reused to improve future choices.
+
+## What this repo does
+
+The example models the workflow as a graph of decisions and outcomes:
+
+- `research`
+- `research-lite`
+- `writer`
+- `review`
+- `publish`
+- fallback / retry transitions
+
+At each decision point, the bandit chooses the next edge based on historical performance rather than locking the workflow into one static profile such as `budget`, `balanced`, `quality`, or `speed`.
+
+The learning signal is lightweight but practical:
+
+- quality gain
+- cost
+- latency
+- retry risk
+- success probability
+- rejection rate
+
+That gives a very teachable version of contextual bandit routing in TypeScript without introducing a heavy ML stack.
 
 ## Environment
 
-The project reads the values from the local .env file. It expects a PostgreSQL instance exposed on Docker host:
+This project expects PostgreSQL to be available locally and reads its values from a local `.env` file.
 
 ```env
 DESKTOP_DB_HOST=host.docker.internal
@@ -28,49 +52,15 @@ npm install
 npm run demo -- "AI sales agents for SMBs"
 ```
 
-The workflow will:
-
-1. gather SERP research
-2. write the draft article
-3. review it
-4. publish it
-5. save the run to PostgreSQL
-
-## Run metrics and cost tracking
-
-Each workflow run now also tracks a small performance summary. The app records:
-
-- total call count
-- total wall time per run
-- LLM input/output tokens
-- service usage and estimated cost
-- node-level summary per stage (research, writer, review, publish)
-- quality score and profile name
-
-This is intentionally lightweight and uses rough token estimates for the LLM calls, plus service pricing assumptions such as:
-
-- DataForSEO: about $0.001 per page for the example configuration
-- Jina: roughly $50 per 1B tokens, which is effectively negligible for a normal run
-
-The default profile is `balanced`, but the workflow supports profile tuning through the `runWorkflow(topic, profileName)` argument. The available profiles are:
-
-- `budget`
-- `balanced`
-- `quality`
-- `speed`
-
-The metrics are returned as part of the final result and also stored in the `metrics` JSONB column in PostgreSQL.
+This runs the workflow with the default bandit configuration and logs the routing decisions.
 
 ## Contextual bandit routing
 
-The profile-based runner picks one static profile at the start of a run. The
-contextual bandit replaces that with a directed-graph routing policy that
-chooses the next node at every decision point, using historical performance
-stored in PostgreSQL. All bandit code lives in `src/bandit/`.
+The old profile-based approach makes one decision up front. The contextual bandit replaces that with a route selection policy that adapts per node transition using historical edge rewards.
 
-### How it works
+### Routing model
 
-The workflow is modelled as a graph:
+The workflow is modeled as a directed graph:
 
 ```text
 start -> research | research-lite
@@ -81,143 +71,114 @@ review -> publish | fallback/retry
 fallback/retry -> writer
 ```
 
-`fallback/retry` is a deterministic recovery step (deeper re-run of research, or
-a rewrite after a review rejection) rather than a bandit decision point, but
-every traversal of it is recorded as an edge so retry risk and recovery cost
-are still learned.
+The bandit selects among the outgoing edges of the current node and learns from the outcome of each move.
 
-Every edge is scored with the utility function:
+### Utility function
+
+Each edge is scored with a reward function along the lines of:
 
 ```text
 utility(edge) = quality_gain - alpha * cost - beta * latency - gamma * retry_risk + delta * success_probability
 ```
 
-The weights come from the active objective (`budget`, `balanced`, `quality`,
-`speed`) and are configurable (see below). At each decision point the bandit
-picks one of the outgoing edges ("arms") of the current node using the learned
-mean reward of each edge plus an exploration strategy:
+The active objective determines the weights:
 
-- `epsilon-greedy` (default): with probability `epsilon` pick a random arm,
-  otherwise pick the arm with the highest mean reward.
-- `ucb1`: pick the arm that maximizes `mean_reward + sqrt(2 * ln(total_pulls) / pulls)`,
-  which balances exploration and exploitation automatically.
+- `budget`
+- `balanced`
+- `quality`
+- `speed`
 
-Both strategies force exploration while an edge has fewer than `minSamples`
-observations (cold start), so unknown or rarely used routes are actively probed
-instead of being ignored.
+### Bandit strategies
+
+This implementation includes two simple strategies:
+
+- `epsilon-greedy`: mostly exploit the best-known edge, but occasionally explore
+- `ucb1`: balances exploration against uncertainty in the observed rewards
+
+Unknown or cold-start edges are given enough exploration to avoid being ignored altogether.
 
 ### Reward and learning
 
-After each stage the run derives an edge observation from the existing metrics
-collector (quality gain, cost, latency, success/retry/rejection flags) and
-folds its utility into the `edge_stats` table. Both successful and failed runs
-persist these observations, so the policy learns from rejections and retries as
-well as from clean runs.
+The system aggregates per-edge metrics from run results and stores them in PostgreSQL so the next decision is informed by prior behavior. The learning signal includes:
 
-### Edge stats table
+- aggregate quality gain
+- total spend
+- average latency
+- success count
+- retry count
+- rejection count
+- number of times the edge was selected
 
-Example rows from `edge_stats`:
+This creates a lightweight route-memory that improves over time.
 
-| source_node | target_node | objective | times_selected | cumulative_reward | avg_reward | sum_quality_gain | sum_cost_usd | sum_latency_ms | success_count | retry_count | rejection_count |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| research | writer | balanced | 12 | 34.20 | 2.85 | 240 | 0.60 | 24000 | 11 | 1 | 0 |
-| research-lite | writer | balanced | 5 | 6.50 | 1.30 | 75 | 0.15 | 7000 | 4 | 1 | 0 |
-| writer | review | balanced | 9 | 18.90 | 2.10 | 135 | 0.36 | 13500 | 9 | 0 | 2 |
+## Run metrics and cost tracking
 
-### Running with the bandit
+Each workflow run also records:
 
-Enable it with `mode: "bandit"`:
+- total call count
+- total duration
+- token totals
+- estimated service cost
+- node-level summaries
+- quality score
+- profile / objective name
+
+The metrics are intentionally lightweight and meant for educational and prototype usage.
+
+## Running with the bandit
+
+Example usage:
 
 ```ts
 import { runWorkflow } from "./src/workflow.ts";
 
 const result = await runWorkflow("AI sales agents for SMBs", {
   mode: "bandit",
-  objective: "balanced", // budget | balanced | quality | speed
-  strategy: "ucb1",      // epsilon-greedy (default) | ucb1
-  epsilon: 0.1,          // exploration ratio
-  minSamples: 5,         // cold-start threshold per edge
+  objective: "balanced",
+  strategy: "ucb1",
+  epsilon: 0.1,
+  minSamples: 5,
 });
 
-console.log(result.routing); // chosen route, decisions, run reward
+console.log(result.routing);
 ```
 
-Or from the CLI:
+From the CLI:
 
 ```bash
 npm run demo -- "AI sales agents for SMBs" --bandit --objective balanced --strategy ucb1
 ```
 
-The decision log prints one line per edge with the strategy, whether it was an
-exploration or exploitation choice, and the reason. The full route, per-decision
-details and the run reward are returned in `result.routing` and stored in the
-`routing` JSONB column.
+## Configuration
 
-### Configurable parameters
+Possible configuration values include:
 
-| Option | Environment variable | Default | Meaning |
-| --- | --- | --- | --- |
-| `objective` | `BANDIT_OBJECTIVE` | `balanced` | Weight set used for utility scoring |
-| `strategy` | `BANDIT_STRATEGY` | `epsilon-greedy` | Bandit algorithm |
-| `epsilon` | `BANDIT_EPSILON` | `0.1` | Exploration ratio |
-| `minSamples` | `BANDIT_MIN_SAMPLES` | `5` | Cold-start threshold per edge |
-| `weights.alpha` | `BANDIT_ALPHA` | per objective | Cost weight |
-| `weights.beta` | `BANDIT_BETA` | per objective | Latency weight |
-| `weights.gamma` | `BANDIT_GAMMA` | per objective | Retry risk weight |
-| `weights.delta` | `BANDIT_DELTA` | per objective | Success probability weight |
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `objective` | `balanced` | Objective used to weight rewards |
+| `strategy` | `epsilon-greedy` | Exploration policy |
+| `epsilon` | `0.1` | Probability of exploration |
+| `minSamples` | `5` | Cold-start threshold per edge |
 
-Live constraints: when `MAX_COST_USD` is set and the remaining budget drops
-below $0.20, the cost weight (`alpha`) is tightened automatically for the rest
-of the run.
+## Project intent
 
-## Next evolution: from profile rules to graph-based routing policy
+This repo is a learning-oriented TypeScript example for:
 
-The graph-based routing described here is now implemented by the contextual
-bandit (see "Contextual bandit routing" above). The rule-based profile layer
-remains the default and is fully backward compatible; this section keeps the
-original design notes.
+- contextual bandit routing
+- route selection based on observed reward
+- performance logging in PostgreSQL
+- small decision loops that can be taught and expanded later
 
-### Graph model
+It stays deliberately minimal so the core concept remains easy to understand and compare with the other agent examples in the workspace.
 
-Each node in the graph represents a decision point or execution step:
+## Related structure
 
-- `research`
-- `research-lite`
-- `writer`
-- `review`
-- `publish`
-- `fallback/retry`
+- `src/bandit/` — bandit logic and edge utilities
+- `src/workflow.ts` — workflow orchestration
+- `src/database.ts` — persistence layer
+- `src/metrics.ts` — metrics aggregation
+- `tests/` — targeted bandit/utility checks
 
-Each edge carries a score derived from historical performance:
-
-- quality gain
-- latency cost
-- spend cost
-- retry risk
-- success probability
-
-A simple weighted utility function is enough at this stage:
-
-```text
-utility(edge) = quality_gain - alpha * cost - beta * latency - gamma * retry_risk + delta * success_probability
-```
-
-The router then chooses the path with the highest expected utility instead of selecting one static profile like `budget` or `quality`.
-
-### Historical edge scoring
-
-Instead of evaluating only the current run, the system should aggregate historical edge performance across runs:
-
-- average quality uplift per edge
-- average cost per edge
-- average duration per edge
-- success rate per edge
-- rejection rate after review
-
-The decision layer can then rank candidate routes like:
-
-```text
-research -> writer -> review
 research -> writer -> publish
 research-lite -> writer -> review -> publish
 ```
