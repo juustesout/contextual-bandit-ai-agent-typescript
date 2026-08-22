@@ -1,4 +1,5 @@
-import type { ArmEstimate, BanditConfig, BanditContext, BanditStrategyName, WorkflowNode } from "./types.ts";
+import { DEFAULT_LINUCB_ALPHA, LinUcbStrategy } from "./linucb.ts";
+import type { ArmEstimate, BanditConfig, BanditContext, BanditStrategyName, EdgeObservation, WorkflowNode } from "./types.ts";
 
 export type StrategySelection = {
   target: WorkflowNode;
@@ -15,13 +16,17 @@ export type StrategySelectionParams = {
 
 /**
  * Strategy pattern: the bandit delegates the explore/exploit choice to a
- * strategy implementation. Only epsilon-greedy and UCB1 ship today, but any
- * future bandit algorithm (for example Thompson Sampling) only needs to
- * implement this interface and be registered in createStrategy.
+ * strategy implementation. epsilon-greedy, UCB1 and LinUCB ship today; any
+ * future bandit algorithm only needs to implement this interface and be
+ * registered in createStrategy. Stateful strategies (LinUCB) implement the
+ * optional learn() hook, which the BanditPolicy calls with every realised
+ * observation so the strategy can fold rewards into its own model.
  */
 export interface BanditStrategy {
   readonly name: BanditStrategyName;
   select(params: StrategySelectionParams): StrategySelection;
+  /** Optional hook: fold a realised observation/reward back into strategy state. */
+  learn?(observation: EdgeObservation, reward: number): void;
 }
 
 function uniformRandomArm(arms: ArmEstimate[], random: () => number): ArmEstimate {
@@ -123,15 +128,16 @@ export class Ucb1Strategy implements BanditStrategy {
   }
 }
 
-const STRATEGIES: Record<BanditStrategyName, () => BanditStrategy> = {
+const STRATEGIES: Record<BanditStrategyName, (options?: { linucbAlpha?: number }) => BanditStrategy> = {
   "epsilon-greedy": () => new EpsilonGreedyStrategy(),
   ucb1: () => new Ucb1Strategy(),
+  linucb: (options) => new LinUcbStrategy(options?.linucbAlpha ?? DEFAULT_LINUCB_ALPHA),
 };
 
-export function createStrategy(name: BanditStrategyName): BanditStrategy {
+export function createStrategy(name: BanditStrategyName, options?: { linucbAlpha?: number }): BanditStrategy {
   const factory = STRATEGIES[name];
   if (!factory) {
     throw new Error(`Unknown bandit strategy '${name}'. Available: ${Object.keys(STRATEGIES).join(", ")}.`);
   }
-  return factory();
+  return factory(options);
 }

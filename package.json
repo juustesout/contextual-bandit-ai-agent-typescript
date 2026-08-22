@@ -7,7 +7,8 @@
     "build": "tsc -p tsconfig.json",
     "test": "node --test",
     "demo": "npm run build && node dist/demo.js \"AI sales agents for SMBs\"",
-    "demo:bandit": "npm run build && node dist/demo.js \"AI sales agents for SMBs\" --bandit --objective balanced --strategy epsilon-greedy"
+    "demo:bandit": "npm run build && node dist/demo.js \"AI sales agents for SMBs\" --bandit --objective balanced --strategy epsilon-greedy",
+    "demo:linucb": "npm run build && node dist/demo.js \"AI sales agents for SMBs\" --bandit --objective balanced --strategy linucb --linucb-alpha 1"
   },
   "dependencies": {
     "pg": "^8.13.0"

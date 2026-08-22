@@ -90,12 +90,31 @@ The active objective determines the weights:
 
 ### Bandit strategies
 
-This implementation includes two simple strategies:
+This implementation includes three strategies:
 
 - `epsilon-greedy`: mostly exploit the best-known edge, but occasionally explore
 - `ucb1`: balances exploration against uncertainty in the observed rewards
+- `linucb`: a linear contextual bandit that learns a per-edge weight vector over the decision context (objective, live budget/latency pressure, interim node stats) and scores edges with `xᵀθ + α·√(xᵀA⁻¹x)`
 
 Unknown or cold-start edges are given enough exploration to avoid being ignored altogether.
+
+### LinUCB
+
+`epsilon-greedy` and `ucb1` are non-contextual: they only look at the per-edge mean reward. `linucb` is the contextual strategy — it actually uses the `BanditContext` that the policy threads through every decision point. Each arm keeps a ridge-regularised design matrix
+
+```text
+A_a = I + Σ x·xᵀ        b_a = Σ reward·x        θ_a = A_a⁻¹·b_a
+```
+
+and is scored with the optimistic estimate
+
+```text
+score_a(x) = xᵀθ_a + α·√(xᵀA_a⁻¹x)
+```
+
+The context feature vector `x` contains the active objective (one-hot), budget pressure, elapsed-time fraction and the average quality/cost/latency of the nodes visited so far, all normalised to `[0, 1]`. The `α` term (default `1`, env `BANDIT_LINUCB_ALPHA`) controls exploration: higher values probe uncertain arms more.
+
+LinUCB state is per-run and in-memory: it starts from the ridge prior and learns online from each observed edge, so the first run of a node behaves like a cold start even when historical aggregates exist.
 
 ### Reward and learning
 
@@ -135,8 +154,8 @@ import { runWorkflow } from "./src/workflow.ts";
 const result = await runWorkflow("AI sales agents for SMBs", {
   mode: "bandit",
   objective: "balanced",
-  strategy: "ucb1",
-  epsilon: 0.1,
+  strategy: "linucb",
+  linucbAlpha: 1,
   minSamples: 5,
 });
 
@@ -146,7 +165,7 @@ console.log(result.routing);
 From the CLI:
 
 ```bash
-npm run demo -- "AI sales agents for SMBs" --bandit --objective balanced --strategy ucb1
+npm run demo -- "AI sales agents for SMBs" --bandit --objective balanced --strategy linucb --linucb-alpha 1
 ```
 
 ## Configuration
@@ -156,9 +175,10 @@ Possible configuration values include:
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `objective` | `balanced` | Objective used to weight rewards |
-| `strategy` | `epsilon-greedy` | Exploration policy |
+| `strategy` | `epsilon-greedy` | Exploration policy (`epsilon-greedy`, `ucb1`, `linucb`) |
 | `epsilon` | `0.1` | Probability of exploration |
 | `minSamples` | `5` | Cold-start threshold per edge |
+| `linucbAlpha` | `1` | LinUCB exploration strength (`BANDIT_LINUCB_ALPHA` in env) |
 
 ## Project intent
 

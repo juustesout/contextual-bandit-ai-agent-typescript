@@ -5,7 +5,7 @@ export const START_NODE = "start";
 export type WorkflowNode = "research" | "research-lite" | "writer" | "review" | "publish" | "fallback/retry";
 export type BanditSourceNode = WorkflowNode | typeof START_NODE;
 export type BanditObjective = AgentProfileName;
-export type BanditStrategyName = "epsilon-greedy" | "ucb1";
+export type BanditStrategyName = "epsilon-greedy" | "ucb1" | "linucb";
 
 /**
  * A single traversed edge within one run, derived from the existing
@@ -81,6 +81,11 @@ export type BanditConfig = {
   epsilon: number;
   minSamples: number;
   weights: UtilityWeights;
+  /**
+   * Exploration strength of the LinUCB strategy: the UCB bonus is
+   * alpha * sqrt(xᵀA⁻¹x). Higher values probe uncertain arms more.
+   */
+  linucbAlpha: number;
 };
 
 /**

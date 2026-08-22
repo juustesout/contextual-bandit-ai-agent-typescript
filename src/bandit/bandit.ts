@@ -31,7 +31,7 @@ export class BanditPolicy {
 
   constructor({ config, historical = {}, random = Math.random }: BanditPolicyDeps) {
     this.config = config;
-    this.strategy = createStrategy(config.strategy);
+    this.strategy = createStrategy(config.strategy, { linucbAlpha: config.linucbAlpha });
     this.random = random;
     this.stats = new Map(Object.entries(historical));
   }
@@ -145,6 +145,10 @@ export class BanditPolicy {
     };
 
     this.stats.set(key, updated);
+
+    // Stateful strategies (LinUCB) fold the realised reward into their own
+    // per-arm regression model so they learn from the outcome of each move.
+    this.strategy.learn?.(observation, reward);
     return reward;
   }
 }

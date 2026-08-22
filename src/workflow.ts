@@ -93,6 +93,7 @@ export type WorkflowRunOptions = {
   epsilon?: number;
   minSamples?: number;
   weights?: Partial<UtilityWeights>;
+  linucbAlpha?: number;
 };
 
 export type BanditRouting = {
@@ -807,6 +808,7 @@ async function runWorkflowWithBandit(topic: string, options: WorkflowRunOptions)
     epsilon: options.epsilon,
     minSamples: options.minSamples,
     weights: options.weights,
+    linucbAlpha: options.linucbAlpha,
   });
 
   let historical: Record<string, AggregatedEdgeStat> = {};
@@ -826,6 +828,7 @@ async function runWorkflowWithBandit(topic: string, options: WorkflowRunOptions)
   const route: WorkflowNode[] = [];
   const edgeRewards: Record<string, number> = {};
   let runReward = 0;
+  let applied = false;
   const remainingBudgetUsd = readBudgetLimit();
   const startedAt = Date.now();
 
@@ -862,9 +865,6 @@ async function runWorkflowWithBandit(topic: string, options: WorkflowRunOptions)
       rejected: flags.rejected ?? false,
     };
     observations.push(observation);
-    const reward = policy.applyObservation(observation);
-    edgeRewards[`${source}->${target}`] = reward;
-    runReward += reward;
   };
 
   const reviewSkipped: ReviewResult = {
@@ -970,15 +970,18 @@ async function runWorkflowWithBandit(topic: string, options: WorkflowRunOptions)
           obs.qualityGain = reviewScore;
         }
       }
-      // Re-apply observations with corrected qualityGain so the in-memory
-      // policy stats and edge_rewards reflect the actual quality signal.
-      runReward = 0;
-      for (const obs of observations) {
-        const reward = policy.applyObservation(obs);
-        edgeRewards[`${obs.source}->${obs.target}`] = reward;
-        runReward += reward;
-      }
     }
+
+    // Apply every traversed edge exactly once — with the corrected quality
+    // signal when available — so the in-memory policy stats, the LinUCB
+    // regression state and the run rewards all reflect the actual outcome.
+    runReward = 0;
+    for (const obs of observations) {
+      const reward = policy.applyObservation(obs);
+      edgeRewards[`${obs.source}->${obs.target}`] = reward;
+      runReward += reward;
+    }
+    applied = true;
 
     const metrics = collector.finish();
     const finalPolicy = deriveAdaptivePolicy({
@@ -1011,6 +1014,13 @@ async function runWorkflowWithBandit(topic: string, options: WorkflowRunOptions)
       routing,
     };
   } finally {
+    if (!applied) {
+      // The run failed before the apply step: still let the in-memory policy
+      // (and the LinUCB model) learn from the edges that were traversed.
+      for (const obs of observations) {
+        policy.applyObservation(obs);
+      }
+    }
     try {
       await recordEdgeObservations({ observations, objective: config.objective, weights: config.weights });
     } catch (error) {

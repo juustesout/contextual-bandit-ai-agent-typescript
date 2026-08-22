@@ -28,6 +28,7 @@ function parseArgs(argv: string[]): { topic: string; options?: WorkflowRunOption
     if (flags.strategy) options.strategy = flags.strategy as WorkflowRunOptions["strategy"];
     if (flags.epsilon) options.epsilon = Number(flags.epsilon);
     if (flags["min-samples"]) options.minSamples = Number(flags["min-samples"]);
+    if (flags["linucb-alpha"]) options.linucbAlpha = Number(flags["linucb-alpha"]);
     return { topic, options };
   }
 
